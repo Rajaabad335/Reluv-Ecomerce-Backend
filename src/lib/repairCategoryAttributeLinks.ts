@@ -1,7 +1,20 @@
-import categoryAttributeMapping from '../../categoryAttributeMappingUpdated.json';
+import fs from "fs";
+import path from "path";
 
 const BATCH_SIZE = 200;
-const SLUG_TO_ATTR_CODES: Record<string, string[]> = categoryAttributeMapping as Record<string, string[]>;
+
+function loadSlugToAttrCodes(): Record<string, string[]> {
+  const candidates = [
+    path.resolve(process.cwd(), "categoryAttributeMappingUpdated.json"),
+    path.resolve(__dirname, "../../categoryAttributeMappingUpdated.json"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return JSON.parse(fs.readFileSync(candidate, "utf8")) as Record<string, string[]>;
+    }
+  }
+  throw new Error("categoryAttributeMappingUpdated.json not found");
+}
 
 const quoteIdentifier = (strapi: any, name: string): string => {
   const client = String(strapi?.db?.connection?.client?.config?.client || '').toLowerCase();
@@ -74,7 +87,8 @@ export async function resolveCategoryAttributeLinkSchema(strapi: any): Promise<{
 /** Build attrCode → slugs map from the slug → codes map */
 function buildAttrCodeToSlugs(): Record<string, string[]> {
   const result: Record<string, string[]> = {};
-  for (const [slug, codes] of Object.entries(SLUG_TO_ATTR_CODES)) {
+  const slugToAttrCodes = loadSlugToAttrCodes();
+  for (const [slug, codes] of Object.entries(slugToAttrCodes)) {
     for (const code of codes) {
       if (!result[code]) result[code] = [];
       result[code].push(slug);

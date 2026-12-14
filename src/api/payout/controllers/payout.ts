@@ -6,9 +6,12 @@
 import { factories } from "@strapi/strapi";
 import { createNotification } from "../../../lib/createNotification";
 import { stripe } from "../../../utils/stripe";
+import { BoundedIdSet } from "../../../lib/boundedMemoryStore";
 
 // Processed Webhook Event ID cache for deduplication
 const processedWebhookEventIds = new Set<string>();
+// Processed Webhook Event ID cache for deduplication (bounded to prevent unbounded growth)
+const processedWebhookEventIds = new BoundedIdSet(5000);
 
 /**
  * Stripe Connect Payout Provider Service
@@ -313,6 +316,15 @@ export default factories.createCoreController(
           "api::order.order",
           {
             populate: { buyer: true, seller: true },
+            fields: [
+              "id",
+              "totalAmount",
+              "paymentStatus",
+              "orderStatus",
+              "deliveredAt",
+              "updatedAt",
+              "createdAt",
+            ],
           }
         )) as any[];
 
@@ -320,6 +332,8 @@ export default factories.createCoreController(
           "api::dispute.dispute",
           {
             populate: { order: true, raisedBy: true, recievedBy: true },
+            fields: ["id", "status", "refundAmount", "requestType", "reason"],
+            populate: { order: { fields: ["id"] } },
           }
         )) as any[];
 
@@ -327,6 +341,15 @@ export default factories.createCoreController(
           "api::payout.payout",
           {
             populate: { order: true, seller: true },
+            fields: [
+              "id",
+              "status",
+              "isMock",
+              "stripeTransferId",
+              "stripePayoutId",
+              "netAmount",
+            ],
+            populate: { order: { fields: ["id"] } },
           }
         )) as any[];
 
@@ -454,6 +477,30 @@ export default factories.createCoreController(
           "api::order.order",
           {
             populate: { buyer: true, seller: true, product: true },
+            fields: [
+              "id",
+              "totalAmount",
+              "orderStatus",
+              "paymentStatus",
+              "deliveredAt",
+              "updatedAt",
+              "createdAt",
+              "productTitle",
+            ],
+            populate: {
+              buyer: { fields: ["id", "username", "email"] },
+              seller: {
+                fields: [
+                  "id",
+                  "username",
+                  "email",
+                  "bankName",
+                  "bankAccountLast4",
+                  "stripeAccountId",
+                ],
+              },
+              product: { fields: ["id", "title"] },
+            },
             sort: { createdAt: "desc" },
           }
         )) as any[];
@@ -462,6 +509,8 @@ export default factories.createCoreController(
           "api::dispute.dispute",
           {
             populate: { order: true, raisedBy: true, recievedBy: true },
+            fields: ["id", "status"],
+            populate: { order: { fields: ["id"] } },
             sort: { createdAt: "desc" },
           }
         )) as any[];
@@ -470,6 +519,15 @@ export default factories.createCoreController(
           "api::payout.payout",
           {
             populate: { order: true, seller: true },
+            fields: [
+              "id",
+              "status",
+              "isMock",
+              "stripeTransferId",
+              "stripePayoutId",
+              "notes",
+            ],
+            populate: { order: { fields: ["id"] } },
             sort: { createdAt: "desc" },
           }
         )) as any[];
@@ -1163,9 +1221,50 @@ export default factories.createCoreController(
             populate: {
               order: {
                 populate: { buyer: true, seller: true, product: true },
+                fields: [
+                  "id",
+                  "totalAmount",
+                  "orderStatus",
+                  "paymentStatus",
+                  "payoutStatus",
+                  "deliveredAt",
+                  "updatedAt",
+                  "createdAt",
+                  "productTitle",
+                  "productImage",
+                  "productPrice",
+                  "paymentIntentId",
+                  "chargeId",
+                ],
+                populate: {
+                  buyer: { fields: ["id", "username", "email"] },
+                  seller: {
+                    fields: [
+                      "id",
+                      "username",
+                      "email",
+                      "bankAccountLast4",
+                      "stripeAccountId",
+                    ],
+                  },
+                  product: {
+                    fields: ["id", "title", "price"],
+                    populate: { images: { fields: ["url"] } },
+                  },
+                },
               },
               raisedBy: true,
               recievedBy: true,
+              raisedBy: { fields: ["id", "username", "email"] },
+              recievedBy: {
+                fields: [
+                  "id",
+                  "username",
+                  "email",
+                  "bankAccountLast4",
+                  "stripeAccountId",
+                ],
+              },
             },
             sort: { createdAt: "desc" },
           }
@@ -1242,6 +1341,7 @@ export default factories.createCoreController(
               image:
                 order.productImage ||
                 order.product?.image ||
+                order.product?.images?.[0]?.url ||
                 "",
               price: Number(
                 order.productPrice || order.product?.price || totalAmt
@@ -1287,10 +1387,30 @@ export default factories.createCoreController(
         const disputes = (await strapi.entityService.findMany(
           "api::dispute.dispute",
           {
+            fields: [
+              "id",
+              "status",
+              "requestType",
+              "refundAmount",
+              "reason",
+              "stripeRefundId",
+              "refundStatus",
+              "createdAt",
+              "updatedAt",
+            ],
             populate: {
               order: { populate: { buyer: true, seller: true } },
               raisedBy: true,
               recievedBy: true,
+              order: {
+                fields: ["id", "totalAmount"],
+                populate: {
+                  buyer: { fields: ["id", "username"] },
+                  seller: { fields: ["id", "username"] },
+                },
+              },
+              raisedBy: { fields: ["id", "username"] },
+              recievedBy: { fields: ["id", "username"] },
             },
             sort: { createdAt: "desc" },
           }
@@ -1367,6 +1487,15 @@ export default factories.createCoreController(
           "api::order.order",
           {
             populate: { buyer: true, seller: true },
+            fields: [
+              "id",
+              "totalAmount",
+              "paymentStatus",
+              "paymentIntentId",
+              "chargeId",
+              "createdAt",
+            ],
+            populate: { buyer: { fields: ["id", "username"] } },
             sort: { createdAt: "desc" },
           }
         )) as any[];
@@ -1375,6 +1504,18 @@ export default factories.createCoreController(
           "api::payout.payout",
           {
             populate: { order: true, seller: true },
+            fields: [
+              "id",
+              "isMock",
+              "stripePayoutId",
+              "stripeTransferId",
+              "status",
+              "netAmount",
+              "createdAt",
+              "processedAt",
+              "updatedAt",
+            ],
+            populate: { order: { fields: ["id"] } },
             sort: { createdAt: "desc" },
           }
         )) as any[];
@@ -1384,6 +1525,15 @@ export default factories.createCoreController(
           {
             filters: { status: "RESOLVED_REFUND" } as any,
             populate: { order: true, raisedBy: true },
+            fields: [
+              "id",
+              "stripeRefundId",
+              "refundAmount",
+              "refundStatus",
+              "createdAt",
+              "updatedAt",
+            ],
+            populate: { order: { fields: ["id", "totalAmount"] } },
             sort: { updatedAt: "desc" },
           }
         )) as any[];
@@ -1505,6 +1655,14 @@ export default factories.createCoreController(
           "plugin::users-permissions.user",
           {
             populate: { role: true },
+            fields: [
+              "id",
+              "username",
+              "email",
+              "bankName",
+              "bankAccountLast4",
+              "stripeAccountId",
+            ],
           }
         )) as any[];
 
@@ -1512,6 +1670,16 @@ export default factories.createCoreController(
           "api::order.order",
           {
             populate: { seller: true },
+            fields: [
+              "id",
+              "paymentStatus",
+              "orderStatus",
+              "totalAmount",
+              "deliveredAt",
+              "updatedAt",
+              "createdAt",
+            ],
+            populate: { seller: { fields: ["id"] } },
           }
         )) as any[];
 
@@ -1519,18 +1687,63 @@ export default factories.createCoreController(
           "api::payout.payout",
           {
             populate: { seller: true },
+            fields: [
+              "id",
+              "isMock",
+              "stripeTransferId",
+              "stripePayoutId",
+              "status",
+              "netAmount",
+            ],
+            populate: {
+              seller: { fields: ["id"] },
+              order: { fields: ["id"] },
+            },
           }
         )) as any[];
 
+        const ordersBySeller = new Map<number, any[]>();
+        for (const o of orders) {
+          const sellerId = Number(o.seller?.id);
+          if (!sellerId) continue;
+          const bucket = ordersBySeller.get(sellerId);
+          if (bucket) bucket.push(o);
+          else ordersBySeller.set(sellerId, [o]);
+        }
+
+        const payoutsBySeller = new Map<number, any[]>();
+        for (const p of payouts) {
+          const sellerId = Number(p.seller?.id);
+          if (!sellerId) continue;
+          const bucket = payoutsBySeller.get(sellerId);
+          if (bucket) bucket.push(p);
+          else payoutsBySeller.set(sellerId, [p]);
+        }
+
+        const now = Date.now();
         const profiles = users.map((u: any) => {
           const userOrders = orders.filter((o: any) => o.seller?.id === u.id);
           const userPayouts = payouts.filter((p: any) => p.seller?.id === u.id);
+          const userOrders = ordersBySeller.get(Number(u.id)) ?? [];
+          const userPayouts = payoutsBySeller.get(Number(u.id)) ?? [];
 
           let pendingEarnings = 0;
           let eligibleEarnings = 0;
           let completedPayoutsTotal = 0;
 
           const now = Date.now();
+          const completedOrderIds = new Set<number>();
+          for (const p of userPayouts) {
+            if (
+              p.isMock !== true &&
+              (p.stripeTransferId || p.stripePayoutId) &&
+              ["success", "paid"].includes((p.status || "").toLowerCase())
+            ) {
+              completedPayoutsTotal += Number(p.netAmount || 0);
+              if (p.order?.id) completedOrderIds.add(Number(p.order.id));
+            }
+          }
+
           for (const o of userOrders) {
             const isPaid = (o.paymentStatus || "").toLowerCase() === "paid";
             const isDelivered =
@@ -1539,6 +1752,7 @@ export default factories.createCoreController(
               (o.paymentStatus || "").toLowerCase() === "refunded";
 
             if (isPaid && !isRefunded) {
+            if (isPaid && !isRefunded && !completedOrderIds.has(Number(o.id))) {
               const netAmt = Number(o.totalAmount || 0) * 0.9;
               const hasPayout = userPayouts.some(
                 (p: any) =>
@@ -1558,9 +1772,17 @@ export default factories.createCoreController(
                   } else {
                     pendingEarnings += netAmt;
                   }
+              if (isDelivered) {
+                const delTime = new Date(
+                  o.deliveredAt || o.updatedAt || o.createdAt
+                ).getTime();
+                if (now >= delTime + 48 * 3600 * 1000) {
+                  eligibleEarnings += netAmt;
                 } else {
                   pendingEarnings += netAmt;
                 }
+              } else {
+                pendingEarnings += netAmt;
               }
             }
           }
@@ -1613,6 +1835,34 @@ export default factories.createCoreController(
               order: { populate: { buyer: true, seller: true, product: true } },
               raisedBy: true,
               recievedBy: true,
+              order: {
+                populate: {
+                  buyer: { fields: ["id", "username", "email"] },
+                  seller: {
+                    fields: [
+                      "id",
+                      "username",
+                      "email",
+                      "bankAccountLast4",
+                      "stripeAccountId",
+                    ],
+                  },
+                  product: {
+                    fields: ["id", "title", "price"],
+                    populate: { images: { fields: ["url"] } },
+                  },
+                },
+              },
+              raisedBy: { fields: ["id", "username", "email"] },
+              recievedBy: {
+                fields: [
+                  "id",
+                  "username",
+                  "email",
+                  "bankAccountLast4",
+                  "stripeAccountId",
+                ],
+              },
             },
             sort: { createdAt: "desc" },
           }

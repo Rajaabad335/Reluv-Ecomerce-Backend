@@ -1,20 +1,27 @@
 import { Core } from "@strapi/strapi";
 import { sendMail } from "../../../lib/email/sendMail";
+import { BoundedTtlMap } from "../../../lib/boundedMemoryStore";
 import {
   buildLocalAuthUpdate,
   filterToExistingColumns,
 } from "../../../lib/authUserHelpers";
 
-// In-memory store: email -> { otp, expiresAt }
-const resetStore = new Map<string, { otp: string; expiresAt: number }>();
+const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-// In-memory store for email change: currentEmail -> { otp, expiresAt, newEmail? }
-const emailChangeStore = new Map<
+// Bounded in-memory store: email -> { otp, expiresAt }
+const resetStore = new BoundedTtlMap<string, { otp: string; expiresAt: number }>({
+  ttlMs: OTP_TTL_MS,
+  maxEntries: 2000,
+});
+
+// Bounded in-memory store for email change: currentEmail -> { otp, expiresAt, newEmail? }
+const emailChangeStore = new BoundedTtlMap<
   string,
   { otp: string; expiresAt: number; newEmail?: string }
->();
-
-const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+>({
+  ttlMs: OTP_TTL_MS,
+  maxEntries: 2000,
+});
 
 function generateOtp() {
   return Math.floor(100000 + Math.random() * 900000).toString();

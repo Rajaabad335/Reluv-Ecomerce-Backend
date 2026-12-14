@@ -637,9 +637,12 @@ export default factories.createCoreController(
           "api::order.order",
           {
             populate: {
-              buyer: true,
-              seller: true,
-              product: true,
+              buyer: { fields: ["id", "username"] },
+              seller: { fields: ["id", "username"] },
+              product: {
+                fields: ["id", "title"],
+                populate: { images: { fields: ["url"] } },
+              },
             },
             sort: { createdAt: "desc" },
           },
@@ -683,7 +686,10 @@ export default factories.createCoreController(
           amount: order.totalAmount ? `thb${order.totalAmount}` : "thb0.00",
 
           item: order.product?.title || "Product",
-          itemImage: order.product?.image || "https://via.placeholder.com/300",
+          itemImage:
+            order.productImage ||
+            order.product?.images?.[0]?.url ||
+            "https://via.placeholder.com/300",
 
           role: "User",
 

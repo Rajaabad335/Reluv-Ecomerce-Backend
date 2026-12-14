@@ -2,15 +2,18 @@ import { Core } from "@strapi/strapi";
 import bcrypt from "bcryptjs";
 import { createNotification } from "../../../lib/createNotification";
 import { sendMail } from "../../../lib/email/sendMail";
-
-
-// In-memory OTP store: email -> { otp, expiresAt, userData }
-const otpStore = new Map<
-  string,
-  { otp: string; expiresAt: number; username: string; password: string }
->();
+import { BoundedTtlMap } from "../../../lib/boundedMemoryStore";
 
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+// Bounded in-memory OTP store: email -> { otp, expiresAt, userData }
+const otpStore = new BoundedTtlMap<
+  string,
+  { otp: string; expiresAt: number; username: string; password: string }
+>({
+  ttlMs: OTP_TTL_MS,
+  maxEntries: 2000,
+});
 
 function generateOtp() {
   return Math.floor(100000 + Math.random() * 900000).toString();

@@ -1,45 +1,15 @@
 import { Server } from 'socket.io';
+import v8 from 'v8';
 import { repairCategoryAttributeLinks, resolveCategoryAttributeLinkSchema } from './lib/repairCategoryAttributeLinks';
 import { runRequiredLineAuthMigration } from "./database/migrations/ensure-line-auth-columns";
 import { createNotification } from './lib/createNotification';
+import { purgeAllBoundedStores } from './lib/boundedMemoryStore';
 import {
   findOrCreateConversationForPair,
   sanitizeConversationPayload as sanitizeUnifiedConversation,
   ensureProductRefMessage,
   loadProductById,
 } from './lib/unified-conversations';
-
-
-// ─── Seed data (inlined to avoid file I/O on Render) ────────────────────────
-
-/**
- * All attribute definitions keyed by code.
- * Sourced from categoryAttributesUpdated.json.
- */
-const ATTRIBUTE_DEFS: Record<string, { name: string; code: string }> = {
-  brand:        { name: 'Brand',        code: 'brand'        },
-  condition:    { name: 'Condition',    code: 'condition'    },
-  colour:       { name: 'Colour',       code: 'colour'       },
-  size_women:   { name: 'Size',         code: 'size_women'   },
-  size_men:     { name: 'Size',         code: 'size_men'     },
-  size_kids:    { name: 'Size',         code: 'size_kids'    },
-  shoe_size_women: { name: 'Shoe Size', code: 'shoe_size_women' },
-  shoe_size_men:   { name: 'Shoe Size', code: 'shoe_size_men'   },
-  shoe_size_kids:  { name: 'Shoe Size', code: 'shoe_size_kids'  },
-  material:     { name: 'Material',     code: 'material'     },
-  fit:          { name: 'Fit',          code: 'fit'          },
-  length:       { name: 'Length',       code: 'length'       },
-  neckline:     { name: 'Neckline',     code: 'neckline'     },
-  sleeve_length:{ name: 'Sleeve Length',code: 'sleeve_length'},
-  pattern:      { name: 'Pattern',      code: 'pattern'      },
-  occasion:     { name: 'Occasion',     code: 'occasion'     },
-  heel_height:  { name: 'Heel Height',  code: 'heel_height'  },
-  gender_kids:  { name: 'Gender',       code: 'gender_kids'  },
-  phone_storage:{ name: 'Storage',      code: 'phone_storage'},
-  book_format:  { name: 'Format',       code: 'book_format'  },
-  game_platform:{ name: 'Platform',     code: 'game_platform'},
-  camera_type:  { name: 'Camera Type',  code: 'camera_type'  },
-};
 
 
 // ─── Bootstrap ───────────────────────────────────────────────────────────────
@@ -997,6 +967,39 @@ export default {
         }
       });
     });
+
+    // Periodic high-water heap safeguard (proactively sheds bounded in-memory caches)
+    const heapWatchTimer = setInterval(() => {
+      try {
+        const { heapUsed } = process.memoryUsage();
+        const { heap_size_limit } = v8.getHeapStatistics();
+        if (heap_size_limit > 0 && heapUsed / heap_size_limit >= 0.85) {
+          strapi.log.warn(
+            `[Reluv] High heap usage (${Math.round(heapUsed / 1024 / 1024)}MB / ${Math.round(heap_size_limit / 1024 / 1024)}MB). Purging bounded caches.`,
+          );
+          purgeAllBoundedStores();
+        }
+      } catch {}
+    }, 60_000);
+    if (typeof heapWatchTimer.unref === 'function') {
+      heapWatchTimer.unref();
+    }
+    (strapi as any).__heapWatchTimer = heapWatchTimer;
   },
-  
+
+  async destroy({ strapi }: { strapi: any }) {
+    const timer = (strapi as any).__heapWatchTimer as NodeJS.Timeout | undefined;
+    if (timer) {
+      clearInterval(timer);
+      (strapi as any).__heapWatchTimer = undefined;
+    }
+    purgeAllBoundedStores();
+    const io = (strapi as any).io;
+    if (io && typeof io.close === 'function') {
+      await new Promise<void>((resolve) => {
+        io.close(() => resolve());
+      });
+      (strapi as any).io = undefined;
+    }
+  },
 };

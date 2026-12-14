@@ -2764,75 +2764,71 @@ export default factories.createCoreController(
     },
    async getDashboardData(ctx: any) {
   try {
-    // ── 1. Users & Sellers ──────────────────────────────────────────
-    const allUsers = await strapi.entityService.findMany(
-      "plugin::users-permissions.user",
-      { populate: { products: true } }
-    );
+    // ── 1. Users & Sellers (count + lightweight owner IDs only) ─────
+    const [totalUsers, productOwners, totalOrdersCount, orderMetricRows, recentOrderRows, activeDisputes, recentDisputeRows] =
+      await Promise.all([
+        strapi.db.query("plugin::users-permissions.user").count(),
+        strapi.entityService.findMany("api::product.product", {
+          fields: ["id"],
+          populate: { users_permissions_user: { fields: ["id"] } },
+        }) as Promise<any[]>,
+        strapi.db.query("api::order.order").count(),
+        strapi.entityService.findMany("api::order.order", {
+          fields: ["id", "totalAmount", "paymentStatus"],
+          populate: { seller: { fields: ["id", "username", "email"] } },
+        }) as Promise<any[]>,
+        strapi.entityService.findMany("api::order.order", {
+          fields: ["id", "totalAmount", "paymentStatus", "createdAt"],
+          populate: { buyer: { fields: ["id", "username", "email"] } },
+          sort: { createdAt: "desc" },
+          limit: 10,
+        }) as Promise<any[]>,
+        strapi.db.query("api::dispute.dispute").count(),
+        strapi.entityService.findMany("api::dispute.dispute", {
+          fields: ["id", "reason", "status", "createdAt"],
+          populate: {
+            order: { fields: ["id"] },
+            raisedBy: { fields: ["id", "username", "email"] },
+          },
+          sort: { createdAt: "desc" },
+          limit: 5,
+        }) as Promise<any[]>,
+      ]);
 
-    const totalUsers = allUsers.length;
-    const totalSellers = allUsers.filter(
-      (user: any) => user?.products?.length > 0
-    ).length;
+    const sellerIds = new Set<number>();
+    for (const p of productOwners) {
+      const ownerId = Number(p?.users_permissions_user?.id);
+      if (ownerId > 0) sellerIds.add(ownerId);
+    }
+    const totalSellers = sellerIds.size;
 
-    // ── 2. Orders ───────────────────────────────────────────────────
-    const allOrders = await strapi.entityService.findMany(
-      "api::order.order",
-      {
-        populate: { buyer: true, seller: true, product: true },
-        sort: { createdAt: "desc" },
-      }
-    );
-
+    // ── 2. Orders & Pending Payouts (single lightweight pass) ───────
     let totalRevenue = 0;
     let pendingPayout = 0;
-
-    allOrders.forEach((order: any) => {
-      totalRevenue += order.totalAmount ?? 0;
-      if (order.paymentStatus === "pending")
-        pendingPayout += order.totalAmount ?? 0;
-    });
-
-    // ── 3. Active Disputes ──────────────────────────────────────────
-    const activeDisputeRecords = await strapi.entityService.findMany(
-      "api::dispute.dispute",
-      {
-        populate: { order: true, raisedBy: true, recievedBy: true },
-        sort: { createdAt: "desc" },
-      }
-    );
-
-    const activeDisputes = activeDisputeRecords.length;
-
-    // ── 4. Pending Payouts (grouped by seller, top 5) ───────────────
-    const pendingPayoutOrders = await strapi.entityService.findMany(
-      "api::order.order",
-      {
-        filters: { paymentStatus: { $eq: "pending" } },
-        populate: { seller: true },
-        sort: { createdAt: "desc" },
-      }
-    );
-
     const payoutMap = new Map<string, { name: string; amount: number; orderCount: number }>();
-    pendingPayoutOrders.forEach((order: any) => {
-      const sellerName: string =
-        order?.seller?.name ??
-        order?.seller?.username ??
-        order?.seller?.email ??
-        "Unknown Seller";
-      const existing = payoutMap.get(sellerName);
-      if (existing) {
-        existing.amount += order.totalAmount ?? 0;
-        existing.orderCount += 1;
-      } else {
-        payoutMap.set(sellerName, {
-          name: sellerName,
-          amount: order.totalAmount ?? 0,
-          orderCount: 1,
-        });
+
+    for (const order of orderMetricRows) {
+      const amt = Number(order.totalAmount ?? 0);
+      totalRevenue += amt;
+      if (order.paymentStatus === "pending") {
+        pendingPayout += amt;
+        const sellerName: string =
+          order?.seller?.username ??
+          order?.seller?.email ??
+          "Unknown Seller";
+        const existing = payoutMap.get(sellerName);
+        if (existing) {
+          existing.amount += amt;
+          existing.orderCount += 1;
+        } else {
+          payoutMap.set(sellerName, {
+            name: sellerName,
+            amount: amt,
+            orderCount: 1,
+          });
+        }
       }
-    });
+    }
 
     const payouts = Array.from(payoutMap.values())
       .sort((a, b) => b.amount - a.amount)
@@ -2843,24 +2839,22 @@ export default factories.createCoreController(
         orderCount: p.orderCount,
       }));
 
-    // ── 5. Reported Items (active disputes detail for the card) ─────
-    const reportedItems = activeDisputeRecords.slice(0, 5).map((d: any) => ({
+    // ── 3. Reported Items (active disputes detail for the card) ─────
+    const reportedItems = recentDisputeRows.map((d: any) => ({
       id: d.id,
       reason: d.reason ?? "Unknown",
       status: d.status ?? "OPEN",
       raisedBy:
-        d?.raisedBy?.name ??
         d?.raisedBy?.username ??
         d?.raisedBy?.email ??
         "Unknown",
       orderId: d?.order?.id ?? null,
     }));
 
-    // ── 6. Recent Orders ────────────────────────────────────────────
-    const recentOrders = allOrders.slice(0, 10).map((order: any) => ({
+    // ── 4. Recent Orders ────────────────────────────────────────────
+    const recentOrders = recentOrderRows.map((order: any) => ({
       id: `${order.id}`,
       buyer:
-        order?.buyer?.name ??
         order?.buyer?.username ??
         order?.buyer?.email ??
         "Unknown",
@@ -2868,13 +2862,13 @@ export default factories.createCoreController(
       status: order.paymentStatus ?? "Unknown",
     }));
 
-    // ── 7. Stats ────────────────────────────────────────────────────
+    // ── 5. Stats ────────────────────────────────────────────────────
     const stats = [
-      { label: "Total Users",     value: totalUsers.toLocaleString(),         color: "text-[#cb6f4d]"  },
-      { label: "Total Sellers",   value: totalSellers.toLocaleString(),       color: "text-[#007782]"  },
-      { label: "Total Orders",    value: allOrders.length.toLocaleString(),   color: "text-[#cb6f4d]"  },
+      { label: "Total Users",     value: totalUsers.toLocaleString(),       color: "text-[#cb6f4d]"  },
+      { label: "Total Sellers",   value: totalSellers.toLocaleString(),     color: "text-[#007782]"  },
+      { label: "Total Orders",    value: totalOrdersCount.toLocaleString(), color: "text-[#cb6f4d]"  },
       { label: "Pending Payouts", value: `${pendingPayout.toLocaleString()}`, color: "text-[#007782]" },
-      { label: "Total Disputes", value: activeDisputes.toLocaleString(),     color: "text-red-500"    },
+      { label: "Total Disputes", value: activeDisputes.toLocaleString(),    color: "text-red-500"    },
       { label: "Revenue",         value: `${totalRevenue.toLocaleString()}`, color: "text-[#007782]"  },
     ];
 
@@ -2928,17 +2922,47 @@ async getNotifications(ctx: any) {
     async getAllUsers(ctx: any) {
       try {
         const query = ctx.query || {};
-        const users = await strapi.entityService.findMany(
+        const parsedStart = Number(query.start);
+        const parsedLimit = Number(query.limit);
+        const start = Number.isInteger(parsedStart) && parsedStart >= 0 ? parsedStart : 0;
+        const limit =
+          Number.isInteger(parsedLimit) && parsedLimit > 0
+            ? Math.min(parsedLimit, 100)
+            : 100;
+
+        const users = (await strapi.entityService.findMany(
           "plugin::users-permissions.user",
           {
-            populate: "*",
-            start: 0,
-            limit: 100,
+            populate: {
+              role: { fields: ["id", "name", "type"] },
+              avatar: { fields: ["id", "url", "formats"] },
+              products: {
+                fields: ["id", "title", "price", "productStatus"],
+                populate: { images: { fields: ["id", "url"] } },
+              },
+              followers: { fields: ["id"] },
+              following: { fields: ["id"] },
+              received_reviews: { fields: ["id", "rating"] },
+            },
+            start,
+            limit,
           },
-        );
+        )) as any[];
+
+        const sanitizedUsers = users.map((u: any) => {
+          if (!u || typeof u !== "object") return u;
+          const {
+            password: _pw,
+            resetPasswordToken: _rpt,
+            confirmationToken: _ct,
+            ...safeUser
+          } = u;
+          return safeUser;
+        });
+
         ctx.body = {
           ok: true,
-          data: users,
+          data: sanitizedUsers,
         };
       } catch (error) {
         strapi.log.error(error);

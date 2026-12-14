@@ -13,7 +13,7 @@
     "noEmitOnError": true,
     "noImplicitThis": true,
     "sourceMap": true,
-    "inlineSources": true,
+    "inlineSources": false,
     "outDir": "dist",
     "rootDir": "."
   },
@@ -34,6 +34,10 @@
     "dist/",
     ".cache/",
     ".tmp/",
+    ".strapi/",
+    "seed-data/",
+    "seed-categories.js",
+    "seedCategoryAttributes.cjs",
 
     // Do not include admin files in the server compilation
     "src/admin/",

@@ -82,16 +82,33 @@ async function hasProductRefMessage(
   conversationId: number,
   productId: number,
 ): Promise<boolean> {
-  // Avoid filtering JSON metadata in SQL: Strapi translates $contains to LIKE
-  // on some database clients, which fails for PostgreSQL's jsonb column.
-  const all = (await strapi.entityService.findMany(messageUid, {
-    filters: { conversation: { id: { $eq: conversationId } } },
-    fields: ["id", "metadata"],
-    limit: -1,
-  })) as any[];
-  return all.some(
-    (m: any) => Number(m?.metadata?.productRef?.id) === Number(productId),
-  );
+  // Scan in bounded pages instead of loading the entire conversation history at once.
+  const pageSize = 200;
+  let start = 0;
+
+  while (true) {
+    const batch = (await strapi.entityService.findMany(messageUid, {
+      filters: {
+        conversation: { id: { $eq: conversationId } },
+        metadata: { $notNull: true },
+      },
+      fields: ["id", "metadata"],
+      sort: { id: "asc" },
+      start,
+      limit: pageSize,
+    })) as any[];
+
+    if (
+      batch.some(
+        (m: any) => Number(m?.metadata?.productRef?.id) === Number(productId),
+      )
+    ) {
+      return true;
+    }
+
+    if (batch.length < pageSize) return false;
+    start += pageSize;
+  }
 }
 
 /**

@@ -1,11 +1,20 @@
 import { Core } from "@strapi/strapi";
 import { sendMail } from "../../../lib/email/sendMail";
+import { BoundedTtlMap } from "../../../lib/boundedMemoryStore";
 
 /* ─────────────────────────────────────────────
    Shared OTP store for 2FA toggle confirmation
 ───────────────────────────────────────────── */
-const twoFaStore = new Map<string, { otp: string; expiresAt: number; action: "enable" | "disable" }>();
 const OTP_TTL_MS = 10 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days matching JWT expiry
+
+const twoFaStore = new BoundedTtlMap<
+  string,
+  { otp: string; expiresAt: number; action: "enable" | "disable" }
+>({
+  ttlMs: OTP_TTL_MS,
+  maxEntries: 2000,
+});
 
 function generateOtp() {
   return Math.floor(100000 + Math.random() * 900000).toString();
@@ -31,8 +40,12 @@ interface SessionRecord {
   createdAt: string;
 }
 
-// In-memory map — replace with DB in production
-const sessionStore = new Map<string, SessionRecord>();
+// Bounded in-memory map — capped and swept so long-lived servers do not leak memory
+const sessionStore = new BoundedTtlMap<string, SessionRecord>({
+  ttlMs: SESSION_TTL_MS,
+  maxEntries: 5000,
+  sweepIntervalMs: 5 * 60 * 1000,
+});
 
 function parseUserAgent(ua: string): Pick<SessionRecord, "deviceType" | "deviceName" | "browser" | "os"> {
   const isMobile  = /Mobile|Android|iPhone/.test(ua);

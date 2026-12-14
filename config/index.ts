@@ -1,6 +1,6 @@
 export default {
   async findManyWithBatches(data) {
-    const batchSize = 10000;
+    const batchSize = 500;
     let resultData: any[] = [];
     let ids = data.ids;
     if (ids.length > 0) {
